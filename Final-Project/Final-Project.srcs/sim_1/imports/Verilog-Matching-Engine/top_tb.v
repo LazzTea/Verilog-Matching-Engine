@@ -53,31 +53,63 @@ module top_tb;
         integer side;
         integer row;
         integer display_row;
+        integer depth_display_row;
+        integer expected_ask_quantity;
+        integer expected_bid_quantity;
         begin
+            expected_ask_quantity = 0;
+            expected_bid_quantity = 0;
             for (side = 0; side < 2; side = side + 1) begin
                 address = expected_head_table[{stock, side[0]}];
-                for (row = 0; row < 3; row = row + 1) begin
+                for (row = 0; row < 32; row = row + 1) begin
                     display_row = side * 3 + row;
+                    depth_display_row = side * 32 + row;
                     if (address == 12'hfff)
                         order_word = 32'd0;
                     else
                         order_word = expected_order_book[address];
 
                     if (order_word[0]) begin
-                        if (dut.display_valid[display_row] !== 1'b1 ||
-                            dut.display_depth_prices[display_row*10 +: 10]
+                        if (side == 0)
+                            expected_ask_quantity =
+                                expected_ask_quantity + order_word[19:11];
+                        else
+                            expected_bid_quantity =
+                                expected_bid_quantity + order_word[19:11];
+                        if (dut.display_depth_valid[depth_display_row] !== 1'b1 ||
+                            dut.display_depth_prices[depth_display_row*10 +: 10]
                                 !== order_word[10:1] ||
-                            dut.display_depth_quantities[display_row*9 +: 9]
+                            dut.display_depth_quantities[depth_display_row*9 +: 9]
                                 !== order_word[19:11])
-                            $fatal(1, "Displayed row %0d does not match the generated book",
+                            $fatal(1, "Depth row %0d does not match the generated book",
+                                   depth_display_row);
+                        if (row < 3 &&
+                            (dut.display_valid[display_row] !== 1'b1 ||
+                             dut.display_depth_prices[depth_display_row*10 +: 10]
+                                !== order_word[10:1] ||
+                             dut.display_depth_quantities[depth_display_row*9 +: 9]
+                                !== order_word[19:11]))
+                            $fatal(1, "Displayed top row %0d is incorrect",
                                    display_row);
-                    end else if (dut.display_valid[display_row] !== 1'b0) begin
-                        $fatal(1, "Unexpected valid display row %0d", display_row);
+                    end else begin
+                        if (dut.display_depth_valid[depth_display_row] !== 1'b0)
+                            $fatal(1, "Unexpected valid depth row %0d",
+                                   depth_display_row);
+                        if (row < 3 &&
+                            dut.display_valid[display_row] !== 1'b0)
+                            $fatal(1, "Unexpected valid display row %0d",
+                                   display_row);
                     end
 
-                    address = order_word[31:20];
+                    if (address != 12'hfff)
+                        address = order_word[31:20];
                 end
             end
+            if (dut.display.depth_ask_quantity !==
+                    expected_ask_quantity[14:0] ||
+                dut.display.depth_bid_quantity !==
+                    expected_bid_quantity[14:0])
+                $fatal(1, "Depth chart totals do not include every order");
         end
     endtask
 

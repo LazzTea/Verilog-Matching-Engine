@@ -15,6 +15,8 @@ module top (
     localparam integer STOCK_COUNT = 16;
     localparam integer GRAPH_POINTS = 20;
     localparam integer PRELOAD_COUNT = 480;
+    localparam integer DEPTH_ROWS = 64;
+    localparam integer DEPTH_SIDE_ROWS = DEPTH_ROWS / 2;
 `ifdef SYNTHESIS
     localparam BOOK_FILE = "../../tables/order_book.mem";
     localparam HEAD_FILE = "../../tables/head_table.mem";
@@ -190,6 +192,7 @@ module top (
     reg [3:0] active_stock;
     reg [3:0] controller_state;
     reg [1:0] row_index;
+    reg [5:0] depth_row_index;
     reg [3:0] read_timer;
     reg display_refresh_pending;
 
@@ -269,10 +272,15 @@ module top (
     reg [5:0] display_valid;
     reg [95:0] display_price_bcd;
     reg [71:0] display_quantity_bcd;
-    reg [59:0] display_depth_prices;
-    reg [53:0] display_depth_quantities;
+    reg [DEPTH_ROWS-1:0] display_depth_valid;
+    wire [DEPTH_ROWS-1:0] display_depth_is_bid =
+        {{DEPTH_SIDE_ROWS{1'b1}}, {DEPTH_SIDE_ROWS{1'b0}}};
+    reg [DEPTH_ROWS*10-1:0] display_depth_prices;
+    reg [DEPTH_ROWS*9-1:0] display_depth_quantities;
     wire [2:0] display_row = request_buy ?
                              (row_index + 3'd3) : {1'b0, row_index};
+    wire [5:0] depth_display_row = request_buy ?
+        (DEPTH_SIDE_ROWS + depth_row_index) : depth_row_index;
 
     // Keep the displayed ticker names aligned with the symbol IDs used by the
     // selector and order book.
@@ -398,6 +406,7 @@ module top (
             active_stock <= 4'd0;
             controller_state <= ST_IDLE;
             row_index <= 2'd0;
+            depth_row_index <= 6'd0;
             read_timer <= 4'd0;
             display_refresh_pending <= 1'b0;
             request_symbol <= 4'd0;
@@ -406,8 +415,9 @@ module top (
             display_valid <= 6'd0;
             display_price_bcd <= 96'd0;
             display_quantity_bcd <= 72'd0;
-            display_depth_prices <= 60'd0;
-            display_depth_quantities <= 54'd0;
+            display_depth_valid <= {DEPTH_ROWS{1'b0}};
+            display_depth_prices <= {DEPTH_ROWS*10{1'b0}};
+            display_depth_quantities <= {DEPTH_ROWS*9{1'b0}};
         end else begin
             if (parser_order_valid && parser_order_ready &&
                 parser_order_symbol == display_stock)
@@ -424,9 +434,11 @@ module top (
                             display_valid <= 6'd0;
                             display_price_bcd <= 96'd0;
                             display_quantity_bcd <= 72'd0;
-                            display_depth_prices <= 60'd0;
-                            display_depth_quantities <= 54'd0;
+                            display_depth_valid <= {DEPTH_ROWS{1'b0}};
+                            display_depth_prices <= {DEPTH_ROWS*10{1'b0}};
+                            display_depth_quantities <= {DEPTH_ROWS*9{1'b0}};
                             row_index <= 2'd0;
+                            depth_row_index <= 6'd0;
                             read_timer <= 4'd0;
                             controller_state <= ST_ASK_START;
                         end
@@ -438,9 +450,11 @@ module top (
                         display_valid <= 6'd0;
                         display_price_bcd <= 96'd0;
                         display_quantity_bcd <= 72'd0;
-                        display_depth_prices <= 60'd0;
-                        display_depth_quantities <= 54'd0;
+                        display_depth_valid <= {DEPTH_ROWS{1'b0}};
+                        display_depth_prices <= {DEPTH_ROWS*10{1'b0}};
+                        display_depth_quantities <= {DEPTH_ROWS*9{1'b0}};
                         row_index <= 2'd0;
+                        depth_row_index <= 6'd0;
                         read_timer <= 4'd0;
                         display_refresh_pending <= 1'b0;
                         controller_state <= ST_ASK_START;
@@ -448,11 +462,12 @@ module top (
                 end
 
                 ST_ASK_START: begin
-                    // Read up to three sell orders into display rows 0-2.
+                    // Read the full depth slice for the asks.
                     request_symbol <= active_stock;
                     request_buy <= 1'b0;
-                    request_num <= 12'd3;
+                    request_num <= DEPTH_SIDE_ROWS;
                     row_index <= 2'd0;
+                    depth_row_index <= 6'd0;
                     read_timer <= 4'd0;
                     controller_state <= ST_ASK_WAIT;
                 end
@@ -460,26 +475,34 @@ module top (
                 ST_ASK_WAIT: begin
                     request_num <= 12'd0;
                     if (request_order_valid) begin
-                        if (row_index < 3) begin
+                        if (depth_row_index < DEPTH_SIDE_ROWS) begin
+                            display_depth_valid[depth_display_row] <=
+                                request_order[0];
+                            display_depth_prices[depth_display_row*10 +: 10] <=
+                                request_order[10:1];
+                            display_depth_quantities[
+                                depth_display_row*9 +: 9
+                            ] <= request_order[19:11];
+                        end
+                        if (depth_row_index < 3) begin
                             // Convert and store the returned binary values.
                             display_valid[display_row] <= request_order[0];
                             display_price_bcd[display_row * 16 +: 16] <=
                                 binary_to_bcd({1'b0, request_order[10:1]});
                             display_quantity_bcd[display_row * 12 +: 12] <=
                                 binary_to_bcd({1'b0, request_order[19:11]});
-                            display_depth_prices[display_row * 10 +: 10] <=
-                                request_order[10:1];
-                            display_depth_quantities[display_row * 9 +: 9] <=
-                                request_order[19:11];
                         end
-                        if (row_index == 2 ||
+                        if (depth_row_index == DEPTH_SIDE_ROWS - 1 ||
                             request_order[31:20] == 12'hfff) begin
                             request_buy <= 1'b1;
                             row_index <= 2'd0;
+                            depth_row_index <= 6'd0;
                             read_timer <= 4'd0;
                             controller_state <= ST_BID_START;
                         end else begin
-                            row_index <= row_index + 1'b1;
+                            if (depth_row_index < 3)
+                                row_index <= row_index + 1'b1;
+                            depth_row_index <= depth_row_index + 1'b1;
                         end
                     end else if (read_timer == 4'd8) begin
                         request_buy <= 1'b1;
@@ -492,11 +515,12 @@ module top (
                 end
 
                 ST_BID_START: begin
-                    // Read up to three buy orders into display rows 3-5.
+                    // Read the full depth slice for the bids.
                     request_symbol <= active_stock;
                     request_buy <= 1'b1;
-                    request_num <= 12'd3;
+                    request_num <= DEPTH_SIDE_ROWS;
                     row_index <= 2'd0;
+                    depth_row_index <= 6'd0;
                     read_timer <= 4'd0;
                     controller_state <= ST_BID_WAIT;
                 end
@@ -504,23 +528,30 @@ module top (
                 ST_BID_WAIT: begin
                     request_num <= 12'd0;
                     if (request_order_valid) begin
-                        if (row_index < 3) begin
+                        if (depth_row_index < DEPTH_SIDE_ROWS) begin
+                            display_depth_valid[depth_display_row] <=
+                                request_order[0];
+                            display_depth_prices[depth_display_row*10 +: 10] <=
+                                request_order[10:1];
+                            display_depth_quantities[
+                                depth_display_row*9 +: 9
+                            ] <= request_order[19:11];
+                        end
+                        if (depth_row_index < 3) begin
                             display_valid[display_row] <= request_order[0];
                             display_price_bcd[display_row * 16 +: 16] <=
                                 binary_to_bcd({1'b0, request_order[10:1]});
                             display_quantity_bcd[display_row * 12 +: 12] <=
                                 binary_to_bcd({1'b0, request_order[19:11]});
-                            display_depth_prices[display_row * 10 +: 10] <=
-                                request_order[10:1];
-                            display_depth_quantities[display_row * 9 +: 9] <=
-                                request_order[19:11];
                         end
-                        if (row_index == 2 ||
+                        if (depth_row_index == DEPTH_SIDE_ROWS - 1 ||
                             request_order[31:20] == 12'hfff) begin
                             display_stock <= active_stock;
                             controller_state <= ST_IDLE;
                         end else begin
-                            row_index <= row_index + 1'b1;
+                            if (depth_row_index < 3)
+                                row_index <= row_index + 1'b1;
+                            depth_row_index <= depth_row_index + 1'b1;
                         end
                     end else if (read_timer == 4'd8) begin
                         display_stock <= active_stock;
@@ -587,7 +618,8 @@ module top (
 
     graphics #(
         .GRAPH_POINTS(GRAPH_POINTS),
-        .GRAPH_STOCKS(STOCK_COUNT)
+        .GRAPH_STOCKS(STOCK_COUNT),
+        .DEPTH_ROWS(DEPTH_ROWS)
     ) display (
         .clk(clk),
         .rst(reset_button),
@@ -597,6 +629,8 @@ module top (
         .mock_quantity_bcd(display_quantity_bcd),
         .mock_symbol(ticker_symbol),
         .selected_stock(display_stock),
+        .depth_valid(display_depth_valid),
+        .depth_is_bid(display_depth_is_bid),
         .depth_prices(display_depth_prices),
         .depth_quantities(display_depth_quantities),
         .mock_graph_price_history(graph_history_data),

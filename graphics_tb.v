@@ -9,8 +9,10 @@ module graphics_tb;
     reg [71:0] mock_quantity_bcd;
     reg [31:0] mock_symbol;
     reg [3:0] selected_stock;
-    reg [59:0] depth_prices;
-    reg [53:0] depth_quantities;
+    reg [63:0] depth_valid;
+    reg [63:0] depth_is_bid;
+    reg [639:0] depth_prices;
+    reg [575:0] depth_quantities;
     reg [1599:0] mock_graph_price_history;
 
     wire hsync;
@@ -58,6 +60,8 @@ module graphics_tb;
         .mock_quantity_bcd(mock_quantity_bcd),
         .mock_symbol(mock_symbol),
         .selected_stock(selected_stock),
+        .depth_valid(depth_valid),
+        .depth_is_bid(depth_is_bid),
         .depth_prices(depth_prices),
         .depth_quantities(depth_quantities),
         .mock_graph_price_history(mock_graph_price_history),
@@ -207,10 +211,24 @@ module graphics_tb;
         };
         mock_symbol = "AAPL";
         selected_stock = 4'd0;
-        depth_prices = {10'd995, 10'd998, 10'd1005,
-                        10'd1012, 10'd1010, 10'd1008};
-        depth_quantities = {9'd075, 9'd150, 9'd042,
-                            9'd200, 9'd085, 9'd120};
+        depth_valid = 64'd0;
+        depth_valid[2:0] = 3'b111;
+        depth_valid[34:32] = 3'b111;
+        depth_is_bid = 64'hffffffff00000000;
+        depth_prices = 640'd0;
+        depth_prices[0 +: 10] = 10'd1008;
+        depth_prices[10 +: 10] = 10'd1010;
+        depth_prices[20 +: 10] = 10'd1012;
+        depth_prices[320 +: 10] = 10'd1005;
+        depth_prices[330 +: 10] = 10'd998;
+        depth_prices[340 +: 10] = 10'd995;
+        depth_quantities = 576'd0;
+        depth_quantities[0 +: 9] = 9'd120;
+        depth_quantities[9 +: 9] = 9'd85;
+        depth_quantities[18 +: 9] = 9'd200;
+        depth_quantities[288 +: 9] = 9'd42;
+        depth_quantities[297 +: 9] = 9'd150;
+        depth_quantities[306 +: 9] = 9'd75;
         mock_graph_price_history = 1600'd0;
         mock_graph_price_history[0 +: 100] = {
             10'd600, 10'd250, 10'd750, 10'd500, 10'd250,

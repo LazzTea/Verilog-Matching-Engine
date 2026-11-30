@@ -9,6 +9,7 @@ module graphics #(
     parameter V_SYNC = 2,
     parameter V_BACK = 33,
     parameter LIST_ROWS = 6,
+    parameter DEPTH_ROWS = 64,
     parameter GRAPH_POINTS = 20,
     parameter GRAPH_STOCKS = 16,
     parameter GRAPH_PRICE_MIN = 0,
@@ -26,8 +27,10 @@ module graphics #(
     input wire [LIST_ROWS*12-1:0] mock_quantity_bcd,
     input wire [31:0] mock_symbol,
     input wire [3:0] selected_stock,
-    input wire [LIST_ROWS*10-1:0] depth_prices,
-    input wire [LIST_ROWS*9-1:0] depth_quantities,
+    input wire [DEPTH_ROWS-1:0] depth_valid,
+    input wire [DEPTH_ROWS-1:0] depth_is_bid,
+    input wire [DEPTH_ROWS*10-1:0] depth_prices,
+    input wire [DEPTH_ROWS*9-1:0] depth_quantities,
     // Each stock has GRAPH_POINTS packed 10-bit samples; sample 0 is oldest.
     input wire [GRAPH_STOCKS*GRAPH_POINTS*10-1:0] mock_graph_price_history,
 
@@ -62,6 +65,7 @@ module graphics #(
     parameter BID_TOP = 208;
     parameter LIST_ROW_HEIGHT = 40;
     parameter ASK_ROWS = LIST_ROWS / 2;
+    parameter DEPTH_SIDE_ROWS = DEPTH_ROWS / 2;
     parameter PRICE_VALUE_X = 16;
     parameter QUANTITY_VALUE_X = 112;
     parameter VALUE_TOP = 10;
@@ -543,13 +547,13 @@ module graphics #(
           y < DEPTH_AXIS_BOTTOM + GRAPH_AXIS_WIDTH) &&
          (x >= DEPTH_AXIS_LEFT && x < DEPTH_AXIS_RIGHT));
 
-    function [15:0] depth_to_bcd;
-        input [12:0] value;
+    function [19:0] depth_to_bcd;
+        input [14:0] value;
         reg [19:0] digits;
         integer bit_index;
         begin
             digits = 20'd0;
-            for (bit_index = 0; bit_index < 13;
+            for (bit_index = 0; bit_index < 15;
                  bit_index = bit_index + 1) begin
                 if (digits[3:0] >= 5)
                     digits[3:0] = digits[3:0] + 4'd3;
@@ -561,21 +565,21 @@ module graphics #(
                     digits[15:12] = digits[15:12] + 4'd3;
                 if (digits[19:16] >= 5)
                     digits[19:16] = digits[19:16] + 4'd3;
-                digits = {digits[18:0], value[12-bit_index]};
+                digits = {digits[18:0], value[14-bit_index]};
             end
-            depth_to_bcd = digits[15:0];
+            depth_to_bcd = digits;
         end
     endfunction
 
     reg [9:0] depth_min_price;
     reg [9:0] depth_max_price;
-    reg [12:0] depth_total_quantity;
-    reg [12:0] depth_bid_quantity;
-    reg [12:0] depth_ask_quantity;
-    reg [12:0] depth_max_quantity;
-    reg [12:0] depth_ask_cumulative;
-    reg [12:0] depth_bid_cumulative;
-    reg [12:0] depth_row_quantity;
+    reg [14:0] depth_total_quantity;
+    reg [14:0] depth_bid_quantity;
+    reg [14:0] depth_ask_quantity;
+    reg [14:0] depth_max_quantity;
+    reg [14:0] depth_ask_cumulative;
+    reg [14:0] depth_bid_cumulative;
+    reg [14:0] depth_row_quantity;
     reg [9:0] depth_row_price;
     reg [9:0] depth_price_range;
     reg [8:0] depth_x_offset;
@@ -584,17 +588,17 @@ module graphics #(
     reg [18:0] depth_x_pixel_high;
     reg [18:0] depth_scaled_price;
     reg [18:0] depth_previous_scaled_price;
-    reg [20:0] depth_y_pixel_low;
-    reg [20:0] depth_y_pixel_high;
-    reg [20:0] depth_scaled_quantity;
-    reg [20:0] depth_previous_scaled_quantity;
+    reg [22:0] depth_y_pixel_low;
+    reg [22:0] depth_y_pixel_high;
+    reg [22:0] depth_scaled_quantity;
+    reg [22:0] depth_previous_scaled_quantity;
     reg depth_has_data;
     reg depth_ask_curve_pixel;
     reg depth_bid_curve_pixel;
     reg depth_axis_label_pixel;
     reg [9:0] depth_price_tick_value;
-    reg [12:0] depth_quantity_tick_value;
-    reg [15:0] depth_label_bcd;
+    reg [14:0] depth_quantity_tick_value;
+    reg [19:0] depth_label_bcd;
     reg [9:0] depth_label_tick_x;
     reg [9:0] depth_label_tick_y;
     reg [9:0] depth_label_left;
@@ -611,13 +615,13 @@ module graphics #(
     always @(*) begin
         depth_min_price = 10'h3ff;
         depth_max_price = 10'd0;
-        depth_total_quantity = 13'd0;
-        depth_bid_quantity = 13'd0;
-        depth_ask_quantity = 13'd0;
-        depth_max_quantity = 13'd0;
-        depth_ask_cumulative = 13'd0;
-        depth_bid_cumulative = 13'd0;
-        depth_row_quantity = 13'd0;
+        depth_total_quantity = 15'd0;
+        depth_bid_quantity = 15'd0;
+        depth_ask_quantity = 15'd0;
+        depth_max_quantity = 15'd0;
+        depth_ask_cumulative = 15'd0;
+        depth_bid_cumulative = 15'd0;
+        depth_row_quantity = 15'd0;
         depth_row_price = 10'd0;
         depth_price_range = 10'd0;
         depth_x_offset = 9'd0;
@@ -626,17 +630,17 @@ module graphics #(
         depth_x_pixel_high = 19'd0;
         depth_scaled_price = 19'd0;
         depth_previous_scaled_price = 19'd0;
-        depth_y_pixel_low = 21'd0;
-        depth_y_pixel_high = 21'd0;
-        depth_scaled_quantity = 21'd0;
-        depth_previous_scaled_quantity = 21'd0;
+        depth_y_pixel_low = 23'd0;
+        depth_y_pixel_high = 23'd0;
+        depth_scaled_quantity = 23'd0;
+        depth_previous_scaled_quantity = 23'd0;
         depth_has_data = 1'b0;
         depth_ask_curve_pixel = 1'b0;
         depth_bid_curve_pixel = 1'b0;
         depth_axis_label_pixel = 1'b0;
         depth_price_tick_value = 10'd0;
-        depth_quantity_tick_value = 13'd0;
-        depth_label_bcd = 16'd0;
+        depth_quantity_tick_value = 15'd0;
+        depth_label_bcd = 20'd0;
         depth_label_tick_x = 10'd0;
         depth_label_tick_y = 10'd0;
         depth_label_left = 10'd0;
@@ -646,9 +650,9 @@ module graphics #(
         depth_label_digit = 4'd0;
         depth_label_bitmap = 5'd0;
 
-        for (depth_index = 0; depth_index < LIST_ROWS;
+        for (depth_index = 0; depth_index < DEPTH_ROWS;
             depth_index = depth_index + 1) begin
-            if (mock_valid[depth_index]) begin
+            if (depth_valid[depth_index]) begin
                depth_row_price = depth_prices >> (depth_index * 10);
                depth_row_quantity =
                    (depth_quantities >> (depth_index * 9)) & 9'h1ff;
@@ -659,7 +663,7 @@ module graphics #(
                depth_has_data = 1'b1;
                depth_total_quantity =
                    depth_total_quantity + depth_row_quantity;
-               if (mock_is_bid[depth_index])
+               if (depth_is_bid[depth_index])
                    depth_bid_quantity =
                        depth_bid_quantity + depth_row_quantity;
                else
@@ -688,7 +692,7 @@ module graphics #(
             depth_x_pixel_high =
                depth_x_pixel_low + depth_price_range;
             depth_y_pixel_low =
-               {13'd0, depth_y_offset} * depth_max_quantity;
+               {15'd0, depth_y_offset} * depth_max_quantity;
             depth_y_pixel_high =
                depth_y_pixel_low + depth_max_quantity;
 
@@ -696,10 +700,10 @@ module graphics #(
             depth_ask_cumulative = 13'd0;
             depth_previous_scaled_price = 19'd0;
             depth_previous_scaled_quantity = 21'd0;
-            for (depth_index = 0; depth_index < ASK_ROWS;
+            for (depth_index = 0; depth_index < DEPTH_SIDE_ROWS;
                 depth_index = depth_index + 1) begin
-               if (mock_valid[depth_index] &&
-                   !mock_is_bid[depth_index]) begin
+               if (depth_valid[depth_index] &&
+                   !depth_is_bid[depth_index]) begin
                    depth_row_price = depth_prices >> (depth_index * 10);
                    depth_row_quantity =
                        (depth_quantities >> (depth_index * 9)) & 9'h1ff;
@@ -742,10 +746,10 @@ module graphics #(
             depth_previous_scaled_price =
                {9'd0, depth_price_range} * DEPTH_PRICE_SPAN;
             depth_previous_scaled_quantity = 21'd0;
-            for (depth_index = ASK_ROWS; depth_index < LIST_ROWS;
+            for (depth_index = DEPTH_SIDE_ROWS; depth_index < DEPTH_ROWS;
                 depth_index = depth_index + 1) begin
-               if (mock_valid[depth_index] &&
-                   mock_is_bid[depth_index]) begin
+               if (depth_valid[depth_index] &&
+                   depth_is_bid[depth_index]) begin
                    depth_row_price = depth_prices >> (depth_index * 10);
                    depth_row_quantity =
                        (depth_quantities >> (depth_index * 9)) & 9'h1ff;
@@ -814,7 +818,7 @@ module graphics #(
                            (x - depth_label_left) % 6;
                        depth_label_row = y - DEPTH_AXIS_BOTTOM - 5;
                        depth_label_digit = depth_label_bcd >>
-                           ((3 - depth_label_character_index) * 4);
+                               ((3 - depth_label_character_index) * 4);
                        depth_label_bitmap =
                            glyph_row(8'h30 + depth_label_digit,
                                      depth_label_row);
@@ -828,9 +832,9 @@ module graphics #(
 
                depth_label_bcd = depth_to_bcd(
                    depth_quantity_tick_value);
-               depth_label_left = DEPTH_AXIS_LEFT - 30;
+               depth_label_left = DEPTH_AXIS_LEFT - 36;
                if (x >= depth_label_left &&
-                   x < depth_label_left + 24 &&
+                   x < depth_label_left + 30 &&
                    y >= depth_label_tick_y - 3 &&
                    y < depth_label_tick_y + 4) begin
                    depth_label_character_index =
@@ -839,11 +843,11 @@ module graphics #(
                        (x - depth_label_left) % 6;
                    depth_label_row = y - depth_label_tick_y + 3;
                    depth_label_digit = depth_label_bcd >>
-                       ((3 - depth_label_character_index) * 4);
+                       ((4 - depth_label_character_index) * 4);
                    depth_label_bitmap =
                        glyph_row(8'h30 + depth_label_digit,
                                  depth_label_row);
-                   if (depth_label_character_index < 4 &&
+                   if (depth_label_character_index < 5 &&
                        depth_label_column < 5 &&
                        glyph_pixel(depth_label_bitmap,
                                    depth_label_column))
