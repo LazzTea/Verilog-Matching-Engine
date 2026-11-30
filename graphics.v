@@ -632,9 +632,7 @@ module graphics #(
     integer depth_label_index;
     integer depth_index;
 
-    // Plot cumulative ask and bid quantities against the prices from the
-    // currently displayed order rows. The order book supplies asks ascending
-    // and bids descending, so the bid side is traversed in reverse here.
+    // Plot cumulative quantities from the full ask and bid depth snapshots.
     always @(*) begin
         depth_min_price = 10'h3ff;
         depth_max_price = 10'd0;
@@ -743,7 +741,7 @@ module graphics #(
 
            // Bid depth grows from zero at the right, accumulating from the
            // best bid toward progressively lower prices.
-           depth_bid_cumulative = 13'd0;
+           depth_bid_cumulative = 15'd0;
            depth_previous_x = DEPTH_PLOT_RIGHT;
            depth_previous_y = DEPTH_PLOT_BOTTOM;
            for (depth_index = DEPTH_SIDE_ROWS;

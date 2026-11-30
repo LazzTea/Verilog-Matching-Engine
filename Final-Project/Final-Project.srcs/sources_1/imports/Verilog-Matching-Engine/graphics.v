@@ -697,9 +697,9 @@ module graphics #(
                depth_y_pixel_low + depth_max_quantity;
 
             // Ask curve begins at the left baseline and accumulates outward.
-            depth_ask_cumulative = 13'd0;
+            depth_ask_cumulative = 15'd0;
             depth_previous_scaled_price = 19'd0;
-            depth_previous_scaled_quantity = 21'd0;
+            depth_previous_scaled_quantity = 23'd0;
             for (depth_index = 0; depth_index < DEPTH_SIDE_ROWS;
                 depth_index = depth_index + 1) begin
                if (depth_valid[depth_index] &&
@@ -742,10 +742,10 @@ module graphics #(
                depth_ask_curve_pixel = 1'b1;
 
             // Bid curve begins at the right baseline and accumulates inward.
-            depth_bid_cumulative = 13'd0;
+            depth_bid_cumulative = 15'd0;
             depth_previous_scaled_price =
                {9'd0, depth_price_range} * DEPTH_PRICE_SPAN;
-            depth_previous_scaled_quantity = 21'd0;
+            depth_previous_scaled_quantity = 23'd0;
             for (depth_index = DEPTH_SIDE_ROWS; depth_index < DEPTH_ROWS;
                 depth_index = depth_index + 1) begin
                if (depth_valid[depth_index] &&
