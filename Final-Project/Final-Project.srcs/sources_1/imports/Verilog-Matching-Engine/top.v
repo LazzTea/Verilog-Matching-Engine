@@ -15,6 +15,16 @@ module top (
     localparam integer STOCK_COUNT = 16;
     localparam integer GRAPH_POINTS = 20;
     localparam integer PRELOAD_COUNT = 480;
+`ifdef SYNTHESIS
+    localparam BOOK_FILE = "../../tables/order_book.mem";
+    localparam HEAD_FILE = "../../tables/head_table.mem";
+`elsif XILINX_SIMULATOR
+    localparam BOOK_FILE = "../../../../tables/order_book.mem";
+    localparam HEAD_FILE = "../../../../tables/head_table.mem";
+`else
+    localparam BOOK_FILE = "tables/order_book.mem";
+    localparam HEAD_FILE = "tables/head_table.mem";
+`endif
 
     // Keep the UART transmit line at its idle mark until a transmitter is added.
     assign uart_txd = 1'b1;
@@ -200,8 +210,8 @@ module top (
 
     // The generated memory images provide the initial book; UART orders update it.
     order_book #(
-        .BOOK_FILE("tables/order_book.mem"),
-        .HEAD_FILE("tables/head_table.mem"),
+        .BOOK_FILE(BOOK_FILE),
+        .HEAD_FILE(HEAD_FILE),
         .PRELOAD_COUNT(PRELOAD_COUNT)
     ) book (
         .clk(clk),

@@ -1,5 +1,16 @@
 `timescale 1ns/1ps
 
+`ifdef SYNTHESIS
+`define TB_ORDER_BOOK_FILE "../../tables/order_book.mem"
+`define TB_HEAD_TABLE_FILE "../../tables/head_table.mem"
+`elsif XILINX_SIMULATOR
+`define TB_ORDER_BOOK_FILE "../../../../tables/order_book.mem"
+`define TB_HEAD_TABLE_FILE "../../../../tables/head_table.mem"
+`else
+`define TB_ORDER_BOOK_FILE "tables/order_book.mem"
+`define TB_HEAD_TABLE_FILE "tables/head_table.mem"
+`endif
+
 module top_tb;
     reg clk = 1'b0;
     reg reset_button = 1'b1;
@@ -102,8 +113,8 @@ module top_tb;
     endtask
 
     initial begin
-        $readmemh("tables/order_book.mem", expected_order_book);
-        $readmemh("tables/head_table.mem", expected_head_table);
+        $readmemh(`TB_ORDER_BOOK_FILE, expected_order_book);
+        $readmemh(`TB_HEAD_TABLE_FILE, expected_head_table);
         repeat (3) @(posedge clk);
         reset_button = 1'b0;
 
