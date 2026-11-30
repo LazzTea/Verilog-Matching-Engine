@@ -15,7 +15,7 @@ module top (
     localparam integer STOCK_COUNT = 16;
     localparam integer GRAPH_POINTS = 20;
     localparam integer PRELOAD_COUNT = 480;
-    localparam integer DEPTH_ROWS = 64;
+    localparam integer DEPTH_ROWS = 20;
     localparam integer DEPTH_SIDE_ROWS = DEPTH_ROWS / 2;
 `ifdef SYNTHESIS
     localparam BOOK_FILE = "../../tables/order_book.mem";

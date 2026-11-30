@@ -9,10 +9,10 @@ module graphics_tb;
     reg [71:0] mock_quantity_bcd;
     reg [31:0] mock_symbol;
     reg [3:0] selected_stock;
-    reg [63:0] depth_valid;
-    reg [63:0] depth_is_bid;
-    reg [639:0] depth_prices;
-    reg [575:0] depth_quantities;
+    reg [19:0] depth_valid;
+    reg [19:0] depth_is_bid;
+    reg [199:0] depth_prices;
+    reg [179:0] depth_quantities;
     reg [1599:0] mock_graph_price_history;
 
     wire hsync;
@@ -43,6 +43,7 @@ module graphics_tb;
     integer graph_price_label_pixel_count;
     integer graph_time_label_pixel_count;
     integer graph_line_pixel_count;
+    integer depth_test_index;
     reg [9:0] last_x;
     reg [9:0] last_y;
 
@@ -211,24 +212,24 @@ module graphics_tb;
         };
         mock_symbol = "AAPL";
         selected_stock = 4'd0;
-        depth_valid = 64'd0;
+        depth_valid = 20'd0;
         depth_valid[2:0] = 3'b111;
-        depth_valid[34:32] = 3'b111;
-        depth_is_bid = 64'hffffffff00000000;
-        depth_prices = 640'd0;
+        depth_valid[12:10] = 3'b111;
+        depth_is_bid = 20'hffc00;
+        depth_prices = 200'd0;
         depth_prices[0 +: 10] = 10'd1008;
         depth_prices[10 +: 10] = 10'd1010;
         depth_prices[20 +: 10] = 10'd1012;
-        depth_prices[320 +: 10] = 10'd1005;
-        depth_prices[330 +: 10] = 10'd998;
-        depth_prices[340 +: 10] = 10'd995;
-        depth_quantities = 576'd0;
+        depth_prices[100 +: 10] = 10'd1005;
+        depth_prices[110 +: 10] = 10'd998;
+        depth_prices[120 +: 10] = 10'd995;
+        depth_quantities = 180'd0;
         depth_quantities[0 +: 9] = 9'd120;
         depth_quantities[9 +: 9] = 9'd85;
         depth_quantities[18 +: 9] = 9'd200;
-        depth_quantities[288 +: 9] = 9'd42;
-        depth_quantities[297 +: 9] = 9'd150;
-        depth_quantities[306 +: 9] = 9'd75;
+        depth_quantities[90 +: 9] = 9'd42;
+        depth_quantities[99 +: 9] = 9'd150;
+        depth_quantities[108 +: 9] = 9'd75;
         mock_graph_price_history = 1600'd0;
         mock_graph_price_history[0 +: 100] = {
             10'd600, 10'd250, 10'd750, 10'd500, 10'd250,
@@ -276,6 +277,22 @@ module graphics_tb;
             $fatal(1, "Last-buy chart did not draw its axis labels");
         if (graph_line_pixel_count == 0)
             $fatal(1, "Last-buy chart did not draw its history line");
+
+        depth_valid = 20'hfffff;
+        for (depth_test_index = 0; depth_test_index < 10;
+             depth_test_index = depth_test_index + 1) begin
+            depth_prices[depth_test_index*10 +: 10] =
+                10'd900 + depth_test_index;
+            depth_prices[(depth_test_index+10)*10 +: 10] =
+                10'd800 - depth_test_index;
+            depth_quantities[depth_test_index*9 +: 9] = 9'd511;
+            depth_quantities[(depth_test_index+10)*9 +: 9] = 9'd511;
+        end
+        #1;
+        if (dut.depth_ask_quantity !== 13'd5110 ||
+            dut.depth_bid_quantity !== 13'd5110 ||
+            dut.depth_to_bcd(13'd5110) !== 16'h5110)
+            $fatal(1, "Full depth quantity totals or labels overflowed");
 
         if (failures == 0)
             $display("VGA timing checks passed; generated graphics.ppm");
