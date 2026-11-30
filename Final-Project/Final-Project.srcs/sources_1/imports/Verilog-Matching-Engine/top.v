@@ -26,9 +26,6 @@ module top (
     localparam HEAD_FILE = "tables/head_table.mem";
 `endif
 
-    // Keep the UART transmit line at its idle mark until a transmitter is added.
-    assign uart_txd = 1'b1;
-
     wire [7:0] uart_rx_data;
     wire uart_rx_data_valid;
     wire uart_rx_framing_error;
@@ -38,6 +35,134 @@ module top (
     wire [9:0] parser_order_price;
     wire [8:0] parser_order_qty;
     wire parser_command_error;
+    wire order_in_ready;
+    wire parser_order_ready = order_in_ready;
+    wire uart_tx_data_ready;
+    wire [7:0] uart_tx_data;
+    wire uart_tx_data_valid;
+
+    localparam integer UART_RESPONSE_QUEUE_DEPTH = 8;
+    reg [1:0] uart_response_fifo [0:UART_RESPONSE_QUEUE_DEPTH-1];
+    reg [2:0] uart_response_write_ptr;
+    reg [2:0] uart_response_read_ptr;
+    reg [3:0] uart_response_count;
+    reg uart_response_active;
+    reg [1:0] uart_response_code;
+    reg [3:0] uart_response_char_index;
+
+    wire order_accepted = parser_order_valid && parser_order_ready;
+    wire uart_response_event = uart_rx_framing_error ||
+                               parser_command_error || order_accepted;
+    wire [1:0] uart_response_event_code = uart_rx_framing_error ? 2'd2 :
+                                         parser_command_error ? 2'd1 : 2'd0;
+    wire uart_response_pop = !uart_response_active &&
+                             uart_response_count != 0;
+    wire uart_response_push = uart_response_event &&
+        ((uart_response_count < UART_RESPONSE_QUEUE_DEPTH) ||
+         uart_response_pop);
+    wire uart_response_tx_last =
+        ((uart_response_code == 2'd0) &&
+         (uart_response_char_index == 4'd3)) ||
+        ((uart_response_code == 2'd1) &&
+         (uart_response_char_index == 4'd4)) ||
+        ((uart_response_code == 2'd2) &&
+         (uart_response_char_index == 4'd9));
+
+    function [7:0] uart_response_byte;
+        input [1:0] code;
+        input [3:0] char_index;
+        begin
+            case (code)
+                2'd0: begin
+                    case (char_index)
+                        4'd0: uart_response_byte = "O";
+                        4'd1: uart_response_byte = "K";
+                        4'd2: uart_response_byte = 8'h0d;
+                        default: uart_response_byte = 8'h0a;
+                    endcase
+                end
+                2'd1: begin
+                    case (char_index)
+                        4'd0: uart_response_byte = "E";
+                        4'd1: uart_response_byte = "R";
+                        4'd2: uart_response_byte = "R";
+                        4'd3: uart_response_byte = 8'h0d;
+                        default: uart_response_byte = 8'h0a;
+                    endcase
+                end
+                default: begin
+                    case (char_index)
+                        4'd0: uart_response_byte = "U";
+                        4'd1: uart_response_byte = "A";
+                        4'd2: uart_response_byte = "R";
+                        4'd3: uart_response_byte = "T";
+                        4'd4: uart_response_byte = " ";
+                        4'd5: uart_response_byte = "E";
+                        4'd6: uart_response_byte = "R";
+                        4'd7: uart_response_byte = "R";
+                        4'd8: uart_response_byte = 8'h0d;
+                        default: uart_response_byte = 8'h0a;
+                    endcase
+                end
+            endcase
+        end
+    endfunction
+
+    assign uart_tx_data_valid = uart_response_active;
+    assign uart_tx_data = uart_response_byte(uart_response_code,
+                                             uart_response_char_index);
+
+    uart_tx #(
+        .CLK_FREQ(100_000_000),
+        .BAUD_RATE(115_200)
+    ) pc_uart_transmitter (
+        .clk(clk),
+        .rst(reset_button),
+        .data(uart_tx_data),
+        .data_valid(uart_tx_data_valid),
+        .data_ready(uart_tx_data_ready),
+        .tx_serial(uart_txd)
+    );
+
+    always @(posedge clk) begin
+        if (reset_button) begin
+            uart_response_write_ptr <= 3'd0;
+            uart_response_read_ptr <= 3'd0;
+            uart_response_count <= 4'd0;
+            uart_response_active <= 1'b0;
+            uart_response_code <= 2'd0;
+            uart_response_char_index <= 4'd0;
+        end else begin
+            if (uart_response_push) begin
+                uart_response_fifo[uart_response_write_ptr] <=
+                    uart_response_event_code;
+                uart_response_write_ptr <= uart_response_write_ptr + 1'b1;
+            end
+
+            if (uart_response_pop) begin
+                uart_response_code <=
+                    uart_response_fifo[uart_response_read_ptr];
+                uart_response_read_ptr <= uart_response_read_ptr + 1'b1;
+                uart_response_char_index <= 4'd0;
+                uart_response_active <= 1'b1;
+            end else if (uart_response_active &&
+                         uart_tx_data_ready) begin
+                if (uart_response_tx_last) begin
+                    uart_response_active <= 1'b0;
+                    uart_response_char_index <= 4'd0;
+                end else begin
+                    uart_response_char_index <=
+                        uart_response_char_index + 1'b1;
+                end
+            end
+
+            case ({uart_response_push, uart_response_pop})
+                2'b10: uart_response_count <= uart_response_count + 1'b1;
+                2'b01: uart_response_count <= uart_response_count - 1'b1;
+                default: uart_response_count <= uart_response_count;
+            endcase
+        end
+    end
 
     uart_rx #(
         .CLK_FREQ(100_000_000),
@@ -73,9 +198,7 @@ module top (
     reg [GRAPH_POINTS * STOCK_COUNT * 10 - 1:0] graph_history;
     wire [31:0] ticker_symbol;
 
-    wire order_in_ready;
     wire order_in_valid = parser_order_valid;
-    wire parser_order_ready = order_in_ready;
     wire [3:0] order_symbol = parser_order_symbol;
     wire order_buy = parser_order_buy;
     wire [9:0] order_price = parser_order_price;

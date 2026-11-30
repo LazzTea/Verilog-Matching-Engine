@@ -24,6 +24,10 @@ module top_tb;
     wire [3:0] vga_blue;
     integer cycles;
     integer bit_index;
+    integer uart_tx_response_count;
+    integer response_bit_index;
+    integer response_wait_cycles;
+    reg [7:0] uart_tx_responses [0:31];
     reg [31:0] expected_order_book [0:4095];
     reg [11:0] expected_head_table [0:31];
 
@@ -131,6 +135,57 @@ module top_tb;
         end
     endtask
 
+    task send_bad_uart_frame;
+        begin
+            @(negedge clk);
+            uart_rxd = 1'b0;
+            repeat (868) @(negedge clk);
+            for (bit_index = 0; bit_index < 8;
+                 bit_index = bit_index + 1) begin
+                uart_rxd = 1'b0;
+                repeat (868) @(negedge clk);
+            end
+            uart_rxd = 1'b0;
+            repeat (868) @(negedge clk);
+            uart_rxd = 1'b1;
+            repeat (868) @(negedge clk);
+        end
+    endtask
+
+    task wait_for_uart_responses;
+        input integer expected_count;
+        begin
+            response_wait_cycles = 0;
+            while (uart_tx_response_count < expected_count &&
+                   response_wait_cycles < 200000) begin
+                @(posedge clk);
+                response_wait_cycles = response_wait_cycles + 1;
+            end
+            if (uart_tx_response_count < expected_count)
+                $fatal(1, "Timed out waiting for UART response bytes");
+        end
+    endtask
+
+    initial begin
+        uart_tx_response_count = 0;
+        forever begin
+            @(negedge uart_txd);
+            repeat (434) @(posedge clk);
+            if (uart_txd === 1'b0) begin
+                for (response_bit_index = 0; response_bit_index < 8;
+                     response_bit_index = response_bit_index + 1) begin
+                    repeat (868) @(posedge clk);
+                    uart_tx_responses[uart_tx_response_count]
+                                     [response_bit_index] = uart_txd;
+                end
+                repeat (868) @(posedge clk);
+                if (uart_txd !== 1'b1)
+                    $fatal(1, "UART response had an invalid stop bit");
+                uart_tx_response_count = uart_tx_response_count + 1;
+            end
+        end
+    end
+
     initial begin
         $readmemh(`TB_ORDER_BOOK_FILE, expected_order_book);
         $readmemh(`TB_HEAD_TABLE_FILE, expected_head_table);
@@ -180,7 +235,8 @@ module top_tb;
         release dut.order_in_valid;
         release dut.order_in_ready;
         cycles = 0;
-        while (dut.display_price_bcd[63:48] !== 16'h0535 &&
+        while (!(dut.display_price_bcd[63:48] === 16'h0535 &&
+                 dut.display_valid[5:3] === 3'b111) &&
                cycles < 1000) begin
             @(posedge clk);
             cycles = cycles + 1;
@@ -191,12 +247,51 @@ module top_tb;
             dut.display_price_bcd[95:80] !== 16'h0512 ||
             dut.display_quantity_bcd[47:36] !== 12'h042 ||
             dut.display_quantity_bcd[59:48] !== 12'h042)
-            $fatal(1, "Buffered UART orders were not preserved in sorted bid levels");
+            $fatal(1, "Buffered UART levels mismatch: prices=%h qty=%h",
+                   {dut.display_price_bcd[95:80],
+                    dut.display_price_bcd[79:64],
+                    dut.display_price_bcd[63:48]},
+                   {dut.display_quantity_bcd[71:60],
+                    dut.display_quantity_bcd[59:48],
+                    dut.display_quantity_bcd[47:36]});
+
+        wait_for_uart_responses(8);
+        if (uart_tx_responses[0] !== "O" ||
+            uart_tx_responses[1] !== "K" ||
+            uart_tx_responses[2] !== 8'h0d ||
+            uart_tx_responses[3] !== 8'h0a ||
+            uart_tx_responses[4] !== "O" ||
+            uart_tx_responses[5] !== "K" ||
+            uart_tx_responses[6] !== 8'h0d ||
+            uart_tx_responses[7] !== 8'h0a)
+            $fatal(1, "Accepted orders did not return OK responses");
+
+        send_uart_byte(8'h58); // Invalid command side
+        send_uart_byte(8'h0d); // CR
+        wait_for_uart_responses(13);
+        if (uart_tx_responses[8] !== "E" ||
+            uart_tx_responses[9] !== "R" ||
+            uart_tx_responses[10] !== "R" ||
+            uart_tx_responses[11] !== 8'h0d ||
+            uart_tx_responses[12] !== 8'h0a)
+            $fatal(1, "Rejected command did not return ERR");
+
+        send_bad_uart_frame();
+        wait_for_uart_responses(23);
+        if (uart_tx_responses[13] !== "U" ||
+            uart_tx_responses[14] !== "A" ||
+            uart_tx_responses[15] !== "R" ||
+            uart_tx_responses[16] !== "T" ||
+            uart_tx_responses[17] !== " " ||
+            uart_tx_responses[18] !== "E" ||
+            uart_tx_responses[19] !== "R" ||
+            uart_tx_responses[20] !== "R" ||
+            uart_tx_responses[21] !== 8'h0d ||
+            uart_tx_responses[22] !== 8'h0a)
+            $fatal(1, "Framing error did not return UART ERR");
 
         if (vga_hsync === 1'bx || vga_vsync === 1'bx)
             $fatal(1, "VGA sync outputs contain unknown values");
-        if (uart_txd !== 1'b1)
-            $fatal(1, "UART transmit line should idle high before UART TX is added");
 
         force dut.transaction = {9'd1, 10'd777, 1'b0};
         force dut.transaction_valid = 1'b1;
