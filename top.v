@@ -81,11 +81,46 @@ module top (
     wire [9:0] order_price = parser_order_price;
     wire [8:0] order_qty = parser_order_qty;
 
+    localparam integer UART_FIFO_DEPTH = 64;
+    reg [7:0] uart_byte_fifo [0:UART_FIFO_DEPTH-1];
+    reg [5:0] uart_fifo_write_ptr;
+    reg [5:0] uart_fifo_read_ptr;
+    reg [6:0] uart_fifo_count;
+    wire parser_can_accept_byte =
+        !(parser_order_valid && !parser_order_ready);
+    wire uart_fifo_pop =
+        (uart_fifo_count != 0) && parser_can_accept_byte;
+    wire uart_fifo_push = uart_rx_data_valid &&
+        ((uart_fifo_count < UART_FIFO_DEPTH) || uart_fifo_pop);
+    wire [7:0] parser_byte_data = uart_byte_fifo[uart_fifo_read_ptr];
+    wire parser_byte_valid = uart_fifo_count != 0 && parser_can_accept_byte;
+
+    always @(posedge clk) begin
+        if (reset_button) begin
+            uart_fifo_write_ptr <= 6'd0;
+            uart_fifo_read_ptr <= 6'd0;
+            uart_fifo_count <= 7'd0;
+        end else begin
+            if (uart_fifo_push) begin
+                uart_byte_fifo[uart_fifo_write_ptr] <= uart_rx_data;
+                uart_fifo_write_ptr <= uart_fifo_write_ptr + 1'b1;
+            end
+            if (uart_fifo_pop)
+                uart_fifo_read_ptr <= uart_fifo_read_ptr + 1'b1;
+
+            case ({uart_fifo_push, uart_fifo_pop})
+                2'b10: uart_fifo_count <= uart_fifo_count + 1'b1;
+                2'b01: uart_fifo_count <= uart_fifo_count - 1'b1;
+                default: uart_fifo_count <= uart_fifo_count;
+            endcase
+        end
+    end
+
     uart_command_parser command_parser (
         .clk(clk),
         .rst(reset_button),
-        .byte_data(uart_rx_data),
-        .byte_valid(uart_rx_data_valid),
+        .byte_data(parser_byte_data),
+        .byte_valid(parser_byte_valid),
         .order_valid(parser_order_valid),
         .order_ready(parser_order_ready),
         .order_symbol(parser_order_symbol),

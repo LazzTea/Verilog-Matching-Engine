@@ -112,6 +112,25 @@ module top_tb;
         end
     endtask
 
+    task send_followup_order;
+        begin
+            send_uart_byte(8'h42); // B
+            send_uart_byte(8'h2c); // ,
+            send_uart_byte(8'h41); // A
+            send_uart_byte(8'h41); // A
+            send_uart_byte(8'h50); // P
+            send_uart_byte(8'h4c); // L
+            send_uart_byte(8'h2c); // ,
+            send_uart_byte(8'h35); // 5
+            send_uart_byte(8'h33); // 3
+            send_uart_byte(8'h35); // 5
+            send_uart_byte(8'h2c); // ,
+            send_uart_byte(8'h34); // 4
+            send_uart_byte(8'h32); // 2
+            send_uart_byte(8'h0d); // CR
+        end
+    endtask
+
     initial begin
         $readmemh(`TB_ORDER_BOOK_FILE, expected_order_book);
         $readmemh(`TB_HEAD_TABLE_FILE, expected_head_table);
@@ -147,19 +166,32 @@ module top_tb;
             $fatal(1, "Unexpected BCD quantities: %h",
                    dut.display_quantity_bcd);
 
+        force dut.order_in_ready = 1'b0;
+        force dut.order_in_valid = 1'b0;
         send_test_order();
         cycles = 0;
-        while (dut.display_price_bcd[63:48] !== 16'h0530 &&
+        while (!dut.parser_order_valid && cycles < 1000) begin
+            @(posedge clk);
+            cycles = cycles + 1;
+        end
+        if (cycles == 1000)
+            $fatal(1, "First UART order was not parsed while the book was busy");
+        send_followup_order();
+        release dut.order_in_valid;
+        release dut.order_in_ready;
+        cycles = 0;
+        while (dut.display_price_bcd[63:48] !== 16'h0535 &&
                cycles < 1000) begin
             @(posedge clk);
             cycles = cycles + 1;
         end
         if (cycles == 1000)
-            $fatal(1, "Displayed order book did not refresh after UART order");
-        if (dut.display_price_bcd[79:64] !== 16'h0512 ||
-            dut.display_price_bcd[95:80] !== 16'h0508 ||
-            dut.display_quantity_bcd[47:36] !== 12'h042)
-            $fatal(1, "UART order did not shift the displayed bid levels");
+            $fatal(1, "Buffered UART orders did not refresh the displayed bid");
+        if (dut.display_price_bcd[79:64] !== 16'h0530 ||
+            dut.display_price_bcd[95:80] !== 16'h0512 ||
+            dut.display_quantity_bcd[47:36] !== 12'h042 ||
+            dut.display_quantity_bcd[59:48] !== 12'h042)
+            $fatal(1, "Buffered UART orders were not preserved in sorted bid levels");
 
         if (vga_hsync === 1'bx || vga_vsync === 1'bx)
             $fatal(1, "VGA sync outputs contain unknown values");
