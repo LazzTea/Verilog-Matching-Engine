@@ -14,6 +14,7 @@ module top (
     // for each stock shown by the selector.
     localparam integer STOCK_COUNT = 16;
     localparam integer GRAPH_POINTS = 20;
+    localparam integer PRELOAD_COUNT = 480;
 
     // Keep the UART transmit line at its idle mark until a transmitter is added.
     assign uart_txd = 1'b1;
@@ -40,29 +41,22 @@ module top (
         .framing_error(uart_rx_framing_error)
     );
 
-    // Controller phases for seeding a demo book, then reading its ask and bid
-    // sides into registers consumed by graphics.
+    // Controller phases for reading the selected stock's ask and bid sides.
     localparam [3:0] ST_IDLE       = 4'd0,
-                     ST_SEED_READY = 4'd1,
-                     ST_SEED_SEND  = 4'd2,
-                     ST_SEED_BUSY  = 4'd3,
-                     ST_SEED_WAIT  = 4'd4,
-                     ST_ASK_START  = 4'd5,
-                     ST_ASK_WAIT   = 4'd6,
-                     ST_BID_START  = 4'd7,
-                     ST_BID_WAIT   = 4'd8;
+                     ST_ASK_START  = 4'd1,
+                     ST_ASK_WAIT   = 4'd2,
+                     ST_BID_START  = 4'd3,
+                     ST_BID_WAIT   = 4'd4;
 
-    // selected_stock follows button presses; display_stock changes only after
-    // the corresponding book rows have been collected.
+    // selected_stock follows button presses or accepted UART orders;
+    // display_stock changes after the corresponding book rows are collected.
     reg [3:0] selected_stock;
     reg [3:0] display_stock;
     reg [3:0] active_stock;
     reg [3:0] controller_state;
-    reg [2:0] seed_index;
     reg [1:0] row_index;
     reg [3:0] read_timer;
     reg display_refresh_pending;
-    reg [STOCK_COUNT-1:0] stock_seeded;
 
     // Order-book write and read-port signals.
     wire next_stock_pressed;
@@ -70,25 +64,12 @@ module top (
     wire [31:0] ticker_symbol;
 
     wire order_in_ready;
-    wire seed_order_active =
-        controller_state == ST_SEED_READY ||
-        controller_state == ST_SEED_SEND ||
-        controller_state == ST_SEED_BUSY ||
-        controller_state == ST_SEED_WAIT;
-    wire seed_order_valid = controller_state == ST_SEED_SEND;
-    wire order_in_valid =
-        seed_order_valid || (!seed_order_active && parser_order_valid);
-    wire parser_order_ready = order_in_ready && !seed_order_active;
-    wire [3:0] order_symbol = seed_order_valid ?
-                              active_stock : parser_order_symbol;
-    wire order_buy = seed_order_valid ?
-                     (seed_index >= 3) : parser_order_buy;
-    wire [9:0] order_price = seed_order_valid ?
-                             seed_price(active_stock, seed_index) :
-                             parser_order_price;
-    wire [8:0] order_qty = seed_order_valid ?
-                           seed_quantity(active_stock, seed_index) :
-                           parser_order_qty;
+    wire order_in_valid = parser_order_valid;
+    wire parser_order_ready = order_in_ready;
+    wire [3:0] order_symbol = parser_order_symbol;
+    wire order_buy = parser_order_buy;
+    wire [9:0] order_price = parser_order_price;
+    wire [8:0] order_qty = parser_order_qty;
 
     uart_command_parser command_parser (
         .clk(clk),
@@ -151,31 +132,6 @@ module top (
         end
     endfunction
 
-    // Generate a demo spread for each stock: the first three orders are asks
-    // and the remaining three are bids.
-    function [9:0] seed_price;
-        input [3:0] stock;
-        input [2:0] index;
-        integer midpoint;
-        begin
-            midpoint = 500 + stock * 12;
-            if (index < 3)
-                seed_price = midpoint + 4 + index * 2;
-            else
-                seed_price = midpoint - 4 - (index - 3) * 2;
-        end
-    endfunction
-
-    // Deterministic demo quantities make it possible to exercise the book and
-    // display without an external order-entry interface.
-    function [8:0] seed_quantity;
-        input [3:0] stock;
-        input [2:0] index;
-        begin
-            seed_quantity = 80 + ((stock * 7 + index * 23) % 300);
-        end
-    endfunction
-
     // Convert a 10-bit binary value (0-1023) to four decimal BCD digits using
     // the shift-and-add-3 (double-dabble) algorithm.
     function [15:0] binary_to_bcd;
@@ -227,6 +183,8 @@ module top (
     always @(posedge clk) begin
         if (reset_button)
             selected_stock <= 4'd0;
+        else if (parser_order_valid && parser_order_ready)
+            selected_stock <= parser_order_symbol;
         else if (next_stock_pressed)
             selected_stock <= selected_stock + 1'b1;
     end
@@ -240,9 +198,12 @@ module top (
             trade_symbol <= order_symbol;
     end
 
-    // Demo and parsed UART orders share Port A; demo seeding takes priority.
-    // Display reads use the order book's independent Port B.
-    order_book book (
+    // The generated memory images provide the initial book; UART orders update it.
+    order_book #(
+        .BOOK_FILE("tables/order_book.mem"),
+        .HEAD_FILE("tables/head_table.mem"),
+        .PRELOAD_COUNT(PRELOAD_COUNT)
+    ) book (
         .clk(clk),
         .rst(reset_button),
         .in_valid(order_in_valid),
@@ -268,11 +229,9 @@ module top (
             display_stock <= 4'hf;
             active_stock <= 4'd0;
             controller_state <= ST_IDLE;
-            seed_index <= 3'd0;
             row_index <= 2'd0;
             read_timer <= 4'd0;
             display_refresh_pending <= 1'b0;
-            stock_seeded <= {STOCK_COUNT{1'b0}};
             request_symbol <= 4'd0;
             request_buy <= 1'b0;
             request_num <= 12'd0;
@@ -289,20 +248,20 @@ module top (
             case (controller_state)
                 ST_IDLE: begin
                     if (display_stock != selected_stock) begin
-                        // Clear old rows immediately so a stock never briefly
-                        // appears with another stock's prices.
-                        active_stock <= selected_stock;
-                        display_valid <= 6'd0;
-                        display_price_bcd <= 96'd0;
-                        display_quantity_bcd <= 72'd0;
-                        display_depth_prices <= 60'd0;
-                        display_depth_quantities <= 54'd0;
-                        seed_index <= 3'd0;
-                        row_index <= 2'd0;
-                        if (stock_seeded[selected_stock])
+                        if (order_in_ready &&
+                            !(parser_order_valid && parser_order_ready)) begin
+                            // Clear old rows once the book is idle so a stock
+                            // never briefly shows stale prices.
+                            active_stock <= selected_stock;
+                            display_valid <= 6'd0;
+                            display_price_bcd <= 96'd0;
+                            display_quantity_bcd <= 72'd0;
+                            display_depth_prices <= 60'd0;
+                            display_depth_quantities <= 54'd0;
+                            row_index <= 2'd0;
+                            read_timer <= 4'd0;
                             controller_state <= ST_ASK_START;
-                        else
-                            controller_state <= ST_SEED_READY;
+                        end
                     end else if (display_refresh_pending &&
                                  order_in_ready &&
                                  !(parser_order_valid &&
@@ -317,35 +276,6 @@ module top (
                         read_timer <= 4'd0;
                         display_refresh_pending <= 1'b0;
                         controller_state <= ST_ASK_START;
-                    end
-                end
-
-                ST_SEED_READY: begin
-                    // Wait for the order book to accept each demo order.
-                    if (order_in_ready)
-                        controller_state <= ST_SEED_SEND;
-                end
-
-                ST_SEED_SEND: begin
-                    // Keep in_valid asserted for one clock edge, then wait
-                    // until the book has completed matching/insertion.
-                    controller_state <= ST_SEED_BUSY;
-                end
-
-                ST_SEED_BUSY: begin
-                    if (!order_in_ready)
-                        controller_state <= ST_SEED_WAIT;
-                end
-
-                ST_SEED_WAIT: begin
-                    if (order_in_ready) begin
-                        if (seed_index == 3'd5) begin
-                            stock_seeded[active_stock] <= 1'b1;
-                            controller_state <= ST_ASK_START;
-                        end else begin
-                            seed_index <= seed_index + 1'b1;
-                            controller_state <= ST_SEED_READY;
-                        end
                     end
                 end
 
